@@ -467,8 +467,8 @@ while scene.running:
     function drawStarRays(R, time, bloom) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      // rays are deliberately faint and shorter so they read as a soft glint, not a spotlight
-      const RAY_GAIN = 0.30, RAY_LEN = 0.62;
+      // brightness tuned to match the "Merry Christmas" caption glow: clearly visible, not blown out
+      const RAY_GAIN = 0.75, RAY_LEN = 0.80;
       STAR_RAYS.forEach(([deg, len, w, a], i) => {
         const L2 = R * len * RAY_LEN * (0.92 + 0.08 * Math.sin(time * 2.2 + i * 1.7));
         const g = ctx.createLinearGradient(0, 0, L2, 0);
@@ -547,31 +547,33 @@ while scene.running:
       ctx.translate(px, py);
 
       // soft icy halo
-      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 3.0);
-      halo.addColorStop(0, `rgba(205,228,255,${0.17 * bloom})`);
-      halo.addColorStop(0.35, `rgba(160,198,250,${0.06 * bloom})`);
+      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 3.3);
+      halo.addColorStop(0, `rgba(235,246,255,${0.46 * bloom})`);
+      halo.addColorStop(0.35, `rgba(180,212,255,${0.17 * bloom})`);
       halo.addColorStop(1, "rgba(120,170,255,0)");
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(0, 0, R * 3.0, 0, Math.PI * 2);
+      ctx.arc(0, 0, R * 3.3, 0, Math.PI * 2);
       ctx.fill();
 
       drawStarRays(R, time, bloom);
 
-      // faceted crystal body: translucent, softly glowing, slightly blurred edges
+      // faceted crystal body: near-white like the caption text, with a soft glow and soft edges
       ctx.lineJoin = "round";
-      ctx.shadowColor = `rgba(170,208,255,${0.55 * bloom})`;
-      ctx.shadowBlur = R * 0.45;
-      ctx.filter = "blur(0.45px)";           // ignored by browsers without canvas filter support
-      ctx.globalAlpha = 0.80 * bloom;
+      ctx.shadowColor = `rgba(215,236,255,${0.95 * bloom})`;
+      ctx.shadowBlur = R * 1.0;
+      ctx.filter = "blur(0.35px)";           // ignored by browsers without canvas filter support
+      ctx.globalAlpha = 0.95 * bloom;
       for (const p of prepared) {
         const lum = Math.max(0, p.nx * STAR_LIGHT[0] + p.ny * STAR_LIGHT[1] + p.nz * STAR_LIGHT[2]);
-        const k = 0.42 + 0.46 * lum;
-        const rC = Math.min(255, 175 * k + 22 * lum * lum);
-        const gC = Math.min(255, 205 * k + 22 * lum * lum);
-        const bC = Math.min(255, 250 * k + 18 * lum * lum);
+        // shaded faces blend from icy mid-blue (dark faces) to the caption's near-white (lit faces)
+        // high ambient floor: even shaded faces stay bright, only the contrast between facets remains
+        const t = Math.min(1, 0.52 + 0.62 * Math.pow(lum, 0.7));
+        const rC = 175 + (250 - 175) * t;
+        const gC = 198 + (253 - 198) * t;
+        const bC = 242 + (255 - 242) * t;
         ctx.fillStyle = `rgb(${rC | 0},${gC | 0},${bC | 0})`;
-        ctx.strokeStyle = `rgba(225,240,255,${0.10 + 0.22 * lum})`;
+        ctx.strokeStyle = `rgba(240,248,255,${0.14 + 0.28 * lum})`;
         ctx.lineWidth = Math.max(0.5, R * 0.03);
         ctx.beginPath();
         ctx.moveTo(p.f[0][0], p.f[0][1]);
@@ -585,9 +587,9 @@ while scene.running:
       ctx.filter = "none";
       ctx.globalAlpha = 1;
 
-      // faint core sparkle
+      // soft core sparkle
       const core = ctx.createRadialGradient(apexF[0], apexF[1], 0, apexF[0], apexF[1], R * 0.6);
-      core.addColorStop(0, `rgba(235,245,255,${0.28 * bloom})`);
+      core.addColorStop(0, `rgba(245,250,255,${0.5 * bloom})`);
       core.addColorStop(1, "rgba(235,245,255,0)");
       ctx.fillStyle = core;
       ctx.beginPath();
