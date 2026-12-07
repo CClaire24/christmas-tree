@@ -213,16 +213,20 @@ while scene.running:
       canvas.style.height = H + "px";
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+      // Height and width are fitted separately so the whole tree (tip, star, base ring)
+      // always stays inside the viewport, on both phones and desktops.
       const topPad = H * 0.11;
-      const bottomPad = H * 0.24;
-      const usableH = H - topPad - bottomPad;
-      const usableW = Math.min(W * 0.78, H * 0.62);
-      const scale = Math.min(usableH, usableW);
+      const bottomPad = H * 0.20;
+      const treeH = H - topPad - bottomPad;
+      // widest point of the tree ≈ BASE_R * rx * DEPTH_MAX; keep it within 92% of the width
+      const rxByWidth = (W * 0.46) / (BASE_R * 1.2);
+      const rx = Math.min(treeH * 0.34, rxByWidth);
       L = {
-        cx: W * 0.55,
+        cx: W * 0.5,
         tipY: topPad,
-        baseY: topPad + scale,
-        scale,
+        baseY: topPad + treeH,
+        scale: treeH,   // vertical size of the tree
+        rx,             // px per unit of horizontal radius
       };
       seed();
     }
@@ -252,14 +256,32 @@ while scene.running:
         });
       }
 
-      ornaments = Array.from({ length: 58 }, () => ({
-        h: 0.08 + Math.random() * 0.84,
-        ang: Math.random() * Math.PI * 2,
-        radial: 0.7 + Math.random() * 0.26,
-        hue: Math.random() < 0.5 ? 0 : (Math.random() < 0.55 ? 1 : 2),
-        size: 1.8 + Math.random() * 2.5,
-        pulse: Math.random() * Math.PI * 2,
-      }));
+      // Hanging decorations: golden wire bells, small coloured baubles, snowflakes.
+      // They sit along the spiral (along: 0 tip → 1 base), spread across all heights,
+      // bigger toward the base. Slots are stratified so they never clump.
+      ornaments = [];
+      const kinds = [];
+      for (let i = 0; i < 9; i++) kinds.push("bell");
+      for (let i = 0; i < 16; i++) kinds.push("bauble");
+      for (let i = 0; i < 14; i++) kinds.push("flake");
+      for (let i = kinds.length - 1; i > 0; i--) {          // shuffle kinds
+        const j = Math.floor(Math.random() * (i + 1));
+        [kinds[i], kinds[j]] = [kinds[j], kinds[i]];
+      }
+      const BAUBLE_COLORS = ["#ff4d5e", "#3fbf7a", "#ffc94a"];
+      kinds.forEach((kind, i) => {
+        const along = 0.10 + 0.84 * ((i + 0.2 + Math.random() * 0.6) / kinds.length);
+        ornaments.push({
+          kind,
+          along,
+          dAng: (Math.random() - 0.5) * 1.4,          // sit near the ribbon, not exactly on it
+          radial: 0.55 + Math.random() * 0.4,
+          color: BAUBLE_COLORS[Math.floor(Math.random() * BAUBLE_COLORS.length)],
+          rot: Math.random() * Math.PI,
+          pulse: Math.random() * Math.PI * 2,
+          sway: 0.6 + Math.random() * 0.8,
+        });
+      });
 
       // Dense ribbon samples along full helix (tip→base)
       ribbon = [];
@@ -286,9 +308,9 @@ while scene.running:
     }
 
     function project(x, hFromBase, z) {
-      const depth = 1.1 / (1.1 + z * 0.4);
+      const depth = 1.1 / (1.1 + z * 0.2);   // gentle perspective (≤ ~1.2x)
       return {
-        x: L.cx + x * L.scale * 0.96 * depth,
+        x: L.cx + x * L.rx * depth,
         y: L.baseY - hFromBase * (L.baseY - L.tipY) * depth,
         s: depth,
       };
@@ -381,7 +403,7 @@ while scene.running:
 
       // ice under tree
       const iceY = L.baseY + 6;
-      const ig = ctx.createRadialGradient(L.cx, iceY, 0, L.cx, iceY, L.scale * 1.4);
+      const ig = ctx.createRadialGradient(L.cx, iceY, 0, L.cx, iceY, Math.max(L.rx * 2.4, 40));
       ig.addColorStop(0, "rgba(150,200,235,0.18)");
       ig.addColorStop(0.4, "rgba(90,140,190,0.07)");
       ig.addColorStop(1, "rgba(0,0,0,0)");
@@ -414,7 +436,7 @@ while scene.running:
         if (appear <= 0.02) continue;
         const pulse = 0.75 + 0.25 * Math.sin(time * 1.5 + i);
         ctx.beginPath();
-        ctx.ellipse(L.cx, iceY, L.scale * 0.92 * rr, L.scale * 0.16 * rr, 0, 0, Math.PI * 2);
+        ctx.ellipse(L.cx, iceY, L.rx * 1.15 * rr, L.rx * 0.22 * rr, 0, 0, Math.PI * 2);
         ctx.strokeStyle = `rgba(180,220,255,${(0.07 + i * 0.025) * appear * pulse})`;
         ctx.lineWidth = 1.15;
         ctx.stroke();
@@ -542,153 +564,127 @@ while scene.running:
         ctx.fill();
       }
 
-      if (ornamentA > 0.01) {
-        for (const o of ornaments) {
-          if (o.h > drawAlong) continue;
-          const shell = o.h * BASE_R * o.radial;
-          const ang = o.ang + time * 0.22;
-          const x = shell * Math.cos(ang);
-          const z = shell * Math.sin(ang) * 0.92;
-          const q = project(x, 1 - o.h, z);
-          const pulse = 0.7 + 0.3 * Math.sin(time * 2.1 + o.pulse);
-          const cols = [
-            `rgba(255,70,90,${0.82 * pulse * ornamentA})`,
-            `rgba(255,200,75,${0.85 * pulse * ornamentA})`,
-            `rgba(120,190,255,${0.78 * pulse * ornamentA})`,
-          ];
-          ctx.beginPath();
-          ctx.shadowColor = cols[o.hue];
-          ctx.shadowBlur = 12;
-          ctx.fillStyle = cols[o.hue];
-          ctx.arc(q.x, q.y, o.size * q.s, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.shadowBlur = 0;
-        }
-      }
     }
 
-    // Gift boxes stacked around the foot of the tree.
-    // dx / bottom are in units of L.scale; sorted back-to-front by `bottom`.
-    const GIFTS = [
-      { dx: -0.06, bottom: 0.060, w: 0.100, h: 0.085, box: "#c8283c", ribbon: "#ffd96a", at: 0.00 },
-      { dx:  0.07, bottom: 0.066, w: 0.085, h: 0.115, box: "#2a6fd6", ribbon: "#e8f2ff", at: 0.12 },
-      { dx: -0.21, bottom: 0.090, w: 0.115, h: 0.075, box: "#1f9a63", ribbon: "#ff6a7a", at: 0.24 },
-      { dx:  0.22, bottom: 0.092, w: 0.095, h: 0.080, box: "#8a4fd8", ribbon: "#ffe28a", at: 0.36 },
-      { dx: -0.34, bottom: 0.112, w: 0.070, h: 0.062, box: "#e8a526", ribbon: "#d4283c", at: 0.48 },
-      { dx:  0.35, bottom: 0.115, w: 0.075, h: 0.058, box: "#d8386f", ribbon: "#f4f8ff", at: 0.60 },
-      { dx:  0.00, bottom: 0.118, w: 0.120, h: 0.092, box: "#d83a3a", ribbon: "#f5f7ff", at: 0.72 },
-    ];
+    // --- Hanging decorations (bells / baubles / snowflakes) ---------------------------------
 
-    function shade(hex, f) {
+    function drawBell(sc, alpha) {
+      const w = 20 * sc, h = 27 * sc;
+      const lw = Math.max(0.9, Math.min(1.5, 1.1 * sc));
+      ctx.shadowColor = `rgba(255,205,110,${0.9 * alpha})`;
+      ctx.shadowBlur = 7 * sc;
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = `rgba(255,216,132,${0.95 * alpha})`;
+
+      // bell outline (dome + flared skirt)
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.16, -h * 0.30);
+      ctx.bezierCurveTo(-w * 0.16, -h * 0.52, w * 0.16, -h * 0.52, w * 0.16, -h * 0.30);
+      ctx.bezierCurveTo(w * 0.20, -h * 0.05, w * 0.38, h * 0.12, w * 0.5, h * 0.30);
+      ctx.lineTo(-w * 0.5, h * 0.30);
+      ctx.bezierCurveTo(-w * 0.38, h * 0.12, -w * 0.20, -h * 0.05, -w * 0.16, -h * 0.30);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(255,205,110,${0.10 * alpha})`;
+      ctx.fill();
+      ctx.stroke();
+
+      // wire ribs
+      ctx.lineWidth = lw * 0.75;
+      ctx.strokeStyle = `rgba(255,216,132,${0.6 * alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(0, -h * 0.44); ctx.lineTo(0, h * 0.30);
+      for (const sg of [-1, 1]) {
+        ctx.moveTo(sg * w * 0.04, -h * 0.44);
+        ctx.bezierCurveTo(sg * w * 0.12, -h * 0.10, sg * w * 0.24, h * 0.12, sg * w * 0.28, h * 0.30);
+      }
+      ctx.stroke();
+
+      // lip + hanging ring + clapper
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = `rgba(255,216,132,${0.95 * alpha})`;
+      ctx.beginPath();
+      ctx.ellipse(0, h * 0.30, w * 0.5, h * 0.07, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, -h * 0.54, w * 0.09, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, h * 0.40, w * 0.11, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,214,128,${0.95 * alpha})`;
+      ctx.fill();
+    }
+
+    function drawBauble(sc, alpha, color) {
+      const r = 5.4 * sc;
+      const g = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.08, 0, 0, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.95 * alpha})`);
+      g.addColorStop(0.35, color);
+      g.addColorStop(1, shadeColor(color, 0.45));
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 9 * sc;
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#ffe08a";                         // little gold cap
+      ctx.fillRect(-r * 0.28, -r * 1.22, r * 0.56, r * 0.4);
+    }
+
+    function drawFlake(sc, alpha, rot, time) {
+      const len = 10 * sc;
+      ctx.shadowColor = `rgba(200,230,255,${0.9 * alpha})`;
+      ctx.shadowBlur = 5 * sc;
+      ctx.strokeStyle = `rgba(236,248,255,${0.8 * alpha})`;
+      ctx.lineWidth = Math.max(0.7, 0.9 * sc);
+      ctx.lineCap = "round";
+      ctx.rotate(rot + time * 0.12);
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        ctx.save();
+        ctx.rotate((k * Math.PI) / 3);
+        ctx.moveTo(0, 0); ctx.lineTo(len, 0);
+        for (const sg of [-1, 1]) {
+          ctx.moveTo(len * 0.55, 0);
+          ctx.lineTo(len * 0.55 + Math.cos(sg * 1.05) * len * 0.35, Math.sin(sg * 1.05) * len * 0.35);
+        }
+        ctx.restore();
+      }
+      ctx.stroke();
+    }
+
+    function shadeColor(hex, f) {
       const n = parseInt(hex.slice(1), 16);
       const c = (v) => Math.max(0, Math.min(255, Math.round(v * f)));
       return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
     }
 
-    function easeOutBack(x) {
-      const c1 = 1.70158, c3 = c1 + 1;
-      return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-    }
+    function drawDecor(drawAlong, time) {
+      const u = L.rx / 240;
+      for (const o of ornaments) {
+        const appear = Math.max(0, Math.min(1, (drawAlong - o.along) / 0.05));
+        if (appear <= 0) continue;
 
-    function drawGift(g, sinceStart) {
-      const k = Math.max(0, Math.min(1, (sinceStart - g.at) / 0.55));
-      if (k <= 0) return;
-      const pop = easeOutBack(k);
-      const s = L.scale;
-      const w = g.w * s, h = g.h * s;
-      const dxo = w * 0.30, dyo = w * 0.20;          // oblique depth offset
-      const cx = L.cx + g.dx * s;
-      const by = L.baseY + g.bottom * s;
-      const x0 = -w / 2, x1 = w / 2;
-      const yT = -h;                                  // top-front edge (relative to bottom)
+        const ang = TURNS * Math.PI * 2 * o.along + o.dAng;
+        const r = o.along * BASE_R * o.radial;
+        const x = r * Math.cos(ang);
+        const z = r * Math.sin(ang) * 0.92;
+        const q = project(x, 1 - o.along, z);
 
-      ctx.save();
-      ctx.translate(cx, by);
-      ctx.scale(pop, pop);
-      ctx.globalAlpha = Math.min(1, k * 1.6);
+        const sc = (0.55 + 0.75 * o.along) * u * q.s;
+        const behind = z > 0 ? 0.55 : 1;                       // far side is dimmer
+        const twinkle = 0.88 + 0.12 * Math.sin(time * 2 + o.pulse);
+        const alpha = appear * behind * twinkle;
+        const swing = Math.sin(time * 1.3 * o.sway + o.pulse) * 0.06;
 
-      // contact shadow on the ice
-      const sh = ctx.createRadialGradient(dxo * 0.4, 2, 0, dxo * 0.4, 2, w * 0.85);
-      sh.addColorStop(0, "rgba(0,0,0,0.5)");
-      sh.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = sh;
-      ctx.save();
-      ctx.scale(1, 0.28);
-      ctx.beginPath();
-      ctx.arc(dxo * 0.4, 6, w * 0.85, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // front face
-      const fg = ctx.createLinearGradient(0, yT, 0, 0);
-      fg.addColorStop(0, shade(g.box, 1.05));
-      fg.addColorStop(1, shade(g.box, 0.78));
-      ctx.fillStyle = fg;
-      ctx.fillRect(x0, yT, w, h);
-
-      // side face (right)
-      ctx.fillStyle = shade(g.box, 0.55);
-      ctx.beginPath();
-      ctx.moveTo(x1, yT); ctx.lineTo(x1 + dxo, yT - dyo);
-      ctx.lineTo(x1 + dxo, -dyo); ctx.lineTo(x1, 0);
-      ctx.closePath();
-      ctx.fill();
-
-      // top face
-      ctx.fillStyle = shade(g.box, 1.3);
-      ctx.beginPath();
-      ctx.moveTo(x0, yT); ctx.lineTo(x1, yT);
-      ctx.lineTo(x1 + dxo, yT - dyo); ctx.lineTo(x0 + dxo, yT - dyo);
-      ctx.closePath();
-      ctx.fill();
-
-      // ribbons
-      const rw = w * 0.17;
-      ctx.fillStyle = g.ribbon;
-      ctx.fillRect(-rw / 2, yT, rw, h);                                   // front vertical
-      ctx.beginPath();                                                    // top vertical
-      ctx.moveTo(-rw / 2, yT); ctx.lineTo(rw / 2, yT);
-      ctx.lineTo(rw / 2 + dxo, yT - dyo); ctx.lineTo(-rw / 2 + dxo, yT - dyo);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = shade(g.ribbon, 0.62);                              // side horizontal band
-      const bh = h * 0.2, by0 = -h * 0.55;
-      ctx.beginPath();
-      ctx.moveTo(x1, by0); ctx.lineTo(x1 + dxo, by0 - dyo);
-      ctx.lineTo(x1 + dxo, by0 - dyo - bh); ctx.lineTo(x1, by0 - bh);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = g.ribbon;                                           // front horizontal band
-      ctx.fillRect(x0, by0 - bh, w, bh);
-
-      // bow on top
-      const bx = dxo / 2, bY = yT - dyo / 2;
-      const bw = w * 0.20, bhh = w * 0.13;
-      ctx.fillStyle = shade(g.ribbon, 1.0);
-      ctx.strokeStyle = shade(g.ribbon, 0.6);
-      ctx.lineWidth = 1;
-      for (const sgn of [-1, 1]) {
         ctx.save();
-        ctx.translate(bx + sgn * bw * 0.55, bY - bhh * 0.35);
-        ctx.rotate(sgn * -0.5);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, bw * 0.62, bhh, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        ctx.translate(q.x, q.y);
+        if (o.kind === "bell") { ctx.rotate(swing); drawBell(sc, alpha); }
+        else if (o.kind === "bauble") { drawBauble(sc, alpha, o.color); }
+        else { drawFlake(sc, alpha, o.rot, time); }
         ctx.restore();
       }
-      ctx.beginPath();
-      ctx.arc(bx, bY - bhh * 0.2, bhh * 0.55, 0, Math.PI * 2);
-      ctx.fillStyle = shade(g.ribbon, 0.85);
-      ctx.fill();
-
-      ctx.restore();
-    }
-
-    function drawGifts(elapsed) {
-      const since = elapsed - T_DRAW_END;
-      if (since <= 0) return;
-      for (const g of GIFTS) drawGift(g, since);
     }
 
     function resetAnim() {
@@ -740,13 +736,12 @@ while scene.running:
       drawIceRings(drawAlong, time);
       drawRibbon(drawAlong, time);
       drawBody(drawAlong, time, ornamentA);
-      // gifts pop in under the tree once the spiral finishes drawing
-      drawGifts(elapsed);
+      drawDecor(drawAlong, time);
 
       if (brushVisible) {
         const hp = helix(brushAlong);
         const q = project(hp.x, hp.h, hp.z);
-        const sc = (L.scale / 250) * (brushAlong < 0.02 || brushAlong > 0.98 ? 1.15 : 0.95);
+        const sc = (L.rx / 105) * (brushAlong < 0.02 || brushAlong > 0.98 ? 1.15 : 0.95);
         drawStar(q.x, q.y, sc, time, starBloom);
       }
 
