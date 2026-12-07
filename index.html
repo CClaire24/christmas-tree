@@ -530,6 +530,54 @@ while scene.running:
       }
     }
 
+    function drawTrunk(alpha, time) {
+      if (alpha <= 0.01) return;
+      const topY = L.baseY - L.scale * 0.015;          // tuck slightly under the tree base
+      const trunkH = L.scale * 0.13;
+      const halfTop = L.scale * 0.045;
+      const halfBot = L.scale * 0.038;
+      const bottomY = topY + trunkH;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      // trunk body with warm wood gradient
+      const tg = ctx.createLinearGradient(L.cx - halfTop, 0, L.cx + halfTop, 0);
+      tg.addColorStop(0, "#3a2214");
+      tg.addColorStop(0.45, "#6b4226");
+      tg.addColorStop(0.7, "#8a5a33");
+      tg.addColorStop(1, "#4a2c18");
+      ctx.beginPath();
+      ctx.moveTo(L.cx - halfTop, topY);
+      ctx.lineTo(L.cx + halfTop, topY);
+      ctx.lineTo(L.cx + halfBot, bottomY);
+      ctx.lineTo(L.cx - halfBot, bottomY);
+      ctx.closePath();
+      ctx.fillStyle = tg;
+      ctx.fill();
+
+      // bark streaks
+      ctx.strokeStyle = "rgba(30,16,8,0.45)";
+      ctx.lineWidth = 1;
+      for (let i = -2; i <= 2; i++) {
+        const xOff = (i / 2.5) * halfTop * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(L.cx + xOff, topY + trunkH * 0.1);
+        ctx.lineTo(L.cx + xOff * 0.92 + Math.sin(i) * 1.5, bottomY - trunkH * 0.08);
+        ctx.stroke();
+      }
+
+      // soft shadow on ice beneath trunk
+      const sy = bottomY + L.scale * 0.01;
+      const sg = ctx.createRadialGradient(L.cx, sy, 0, L.cx, sy, halfTop * 3.2);
+      sg.addColorStop(0, "rgba(0,0,0,0.45)");
+      sg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = sg;
+      ctx.fillRect(L.cx - halfTop * 3.2, sy - halfTop, halfTop * 6.4, halfTop * 2);
+
+      ctx.restore();
+    }
+
     function resetAnim() {
       t0 = performance.now();
       caption.classList.remove("show");
@@ -577,6 +625,9 @@ while scene.running:
       drawSky(time);
       drawSnow();
       drawIceRings(drawAlong, time);
+      // trunk fades in after the spiral finishes drawing
+      const trunkA = Math.min(1, Math.max(0, (elapsed - T_DRAW_END) / 1.0));
+      drawTrunk(easeOut(trunkA), time);
       drawRibbon(drawAlong, time);
       drawBody(drawAlong, time, ornamentA);
 
