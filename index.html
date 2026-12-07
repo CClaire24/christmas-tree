@@ -187,7 +187,11 @@ while scene.running:
     const TURNS = 9.2;
     // Extra loops packed into the upper part of the tree so the spiral near the tip
     // is not too loose (the top is narrow, so uniform pitch looks sparse there).
-    const TOP_EXTRA_TURNS = 1.4;
+    const TOP_EXTRA_TURNS = 2.3;
+    // Radius profile: a^0.82 instead of linear, so the narrow tip is ~40-50% wider
+    // (less needle-like) while the base width stays exactly the same.
+    const RADIUS_POWER = 0.82;
+    function treeRadius(a) { return BASE_R * Math.pow(a, RADIUS_POWER); }
     const TOP_FALLOFF = 0.2;
     // spiral angle (radians) at progressAlong a: 0 at the tip → 1 at the base
     function spiralAngle(a) {
@@ -297,7 +301,7 @@ while scene.running:
     function helix(progressAlong) {
       const hFromBase = 1 - progressAlong; // 1 tip, 0 base for projection height
       const ang = spiralAngle(progressAlong);
-      const radius = progressAlong * BASE_R;
+      const radius = treeRadius(progressAlong);
       return {
         along: progressAlong,
         h: hFromBase,
@@ -538,7 +542,7 @@ while scene.running:
       // Particles: h stored as 0 tip → 1 base via along
       for (const p of particles) {
         if (p.h > drawAlong) continue;
-        const shell = p.h * BASE_R;
+        const shell = treeRadius(p.h);
         let x, z;
         if (p.onRibbon) {
           const ang = spiralAngle(p.h) + (p.ang % 0.5);
@@ -668,7 +672,7 @@ while scene.running:
         if (appear <= 0) continue;
 
         const ang = spiralAngle(o.along) + o.dAng;
-        const r = o.along * BASE_R * o.radial;
+        const r = treeRadius(o.along) * o.radial;
         const x = r * Math.cos(ang);
         const z = r * Math.sin(ang) * 0.92;
         const q = project(x, 1 - o.along, z);
