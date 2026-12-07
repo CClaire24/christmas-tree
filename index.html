@@ -448,44 +448,145 @@ while scene.running:
       }
     }
 
+    // --- Tree-top star: a faceted 3D crystal star (double pyramid) with light rays ----------
+
+    const STAR_RAYS = [
+      // angle(deg), length (× star radius), half-width px, alpha
+      [-90, 9.0, 1.3, 0.95], [90, 3.6, 1.1, 0.7],
+      [0, 8.0, 1.3, 0.95], [180, 8.0, 1.3, 0.95],
+      [-45, 5.2, 1.0, 0.8], [-135, 4.6, 1.0, 0.8], [45, 3.8, 0.9, 0.6], [135, 3.8, 0.9, 0.6],
+      [-68, 3.4, 0.7, 0.5], [-112, 3.4, 0.7, 0.5], [-22, 3.2, 0.7, 0.5], [-158, 3.2, 0.7, 0.5],
+      [22, 2.6, 0.6, 0.4], [158, 2.6, 0.6, 0.4],
+    ];
+    const STAR_LIGHT = (() => {
+      const v = [-0.45, -0.55, 0.70];
+      const m = Math.hypot(v[0], v[1], v[2]);
+      return v.map((c) => c / m);
+    })();
+
+    function drawStarRays(R, time, bloom) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      STAR_RAYS.forEach(([deg, len, w, a], i) => {
+        const L2 = R * len * (0.92 + 0.08 * Math.sin(time * 2.2 + i * 1.7));
+        const g = ctx.createLinearGradient(0, 0, L2, 0);
+        g.addColorStop(0, `rgba(235,246,255,${0.9 * a * bloom})`);
+        g.addColorStop(0.35, `rgba(190,220,255,${0.35 * a * bloom})`);
+        g.addColorStop(1, "rgba(160,200,255,0)");
+        ctx.save();
+        ctx.rotate((deg * Math.PI) / 180);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(0, -w);
+        ctx.lineTo(L2, 0);
+        ctx.lineTo(0, w);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      });
+      ctx.restore();
+    }
+
     function drawStar(px, py, scale, time, bloom) {
-      const pulse = 0.85 + 0.15 * Math.sin(time * 3.2);
-      const outer = 14 * scale * pulse * bloom;
-      const inner = outer * 0.4;
+      const pulse = 0.94 + 0.06 * Math.sin(time * 3.0);
+      const R = 14 * scale * pulse * Math.min(bloom, 1.35); // outer radius (px)
+      const r = R * 0.46;                                    // inner radius
+      const depth = R * 0.42;                                // pyramid height (front/back apex)
+
+      // slow sway + fixed tilt so the depth is always visible, never edge-on
+      const ay = Math.sin(time * 0.9) * 0.62;
+      const ax = 0.30 + Math.sin(time * 0.6) * 0.08;
+      const cY = Math.cos(ay), sY = Math.sin(ay), cX = Math.cos(ax), sX = Math.sin(ax);
+      const rot = (x, y, z) => {
+        const X = x * cY + z * sY;
+        let Z = -x * sY + z * cY;
+        const Y = y * cX - Z * sX;
+        Z = y * sX + Z * cX;
+        return [X, Y, Z];
+      };
+
+      // vertices: 5 tips + 5 inner points in the plane, plus front and back apex
+      const tips = [], inner = [];
+      for (let k = 0; k < 5; k++) {
+        const a = -Math.PI / 2 + (k * 2 * Math.PI) / 5;
+        tips.push(rot(R * Math.cos(a), R * Math.sin(a), 0));
+        const b = a + Math.PI / 5;
+        inner.push(rot(r * Math.cos(b), r * Math.sin(b), 0));
+      }
+      const apexF = rot(0, 0, depth), apexB = rot(0, 0, -depth);
+
+      // 20 triangular faces: each arm = 2 faces on the front + 2 on the back
+      const faces = [];
+      for (let k = 0; k < 5; k++) {
+        const T = tips[k], Ia = inner[(k + 4) % 5], Ib = inner[k];
+        for (const apex of [apexF, apexB]) {
+          faces.push([apex, T, Ib]);
+          faces.push([apex, Ia, T]);
+        }
+      }
+
+      const prepared = [];
+      for (const f of faces) {
+        const [A, B, C] = f;
+        const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2];
+        const vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const m = Math.hypot(nx, ny, nz) || 1;
+        nx /= m; ny /= m; nz /= m;
+        const cx = (A[0] + B[0] + C[0]) / 3, cy = (A[1] + B[1] + C[1]) / 3, cz = (A[2] + B[2] + C[2]) / 3;
+        if (nx * cx + ny * cy + nz * cz < 0) { nx = -nx; ny = -ny; nz = -nz; }   // outward
+        if (nz <= 0) continue;                                                    // back-face cull
+        prepared.push({ f, nx, ny, nz, z: cz });
+      }
+      prepared.sort((p, q) => p.z - q.z);
+
       ctx.save();
       ctx.translate(px, py);
-      ctx.rotate(time * 0.35);
 
-      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, outer * 3.4);
-      halo.addColorStop(0, `rgba(255,255,255,${0.6 * bloom})`);
-      halo.addColorStop(0.3, `rgba(200,230,255,${0.25 * bloom})`);
-      halo.addColorStop(1, "rgba(255,255,255,0)");
+      // soft icy halo
+      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 3.6);
+      halo.addColorStop(0, `rgba(235,246,255,${0.55 * bloom})`);
+      halo.addColorStop(0.3, `rgba(170,205,255,${0.2 * bloom})`);
+      halo.addColorStop(1, "rgba(120,170,255,0)");
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(0, 0, outer * 3.4, 0, Math.PI * 2);
+      ctx.arc(0, 0, R * 3.6, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = `rgba(255,255,255,${0.4 * bloom})`;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(-outer * 3, 0); ctx.lineTo(outer * 3, 0);
-      ctx.moveTo(0, -outer * 3); ctx.lineTo(0, outer * 3);
-      ctx.stroke();
+      drawStarRays(R, time, bloom);
 
-      ctx.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const r = i % 2 === 0 ? outer : inner;
-        const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-        const x = Math.cos(a) * r;
-        const y = Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      // faceted crystal body
+      ctx.lineJoin = "round";
+      ctx.shadowColor = "rgba(190,225,255,0.9)";
+      ctx.shadowBlur = R * 0.9;
+      for (const p of prepared) {
+        const lum = Math.max(0, p.nx * STAR_LIGHT[0] + p.ny * STAR_LIGHT[1] + p.nz * STAR_LIGHT[2]);
+        const k = 0.50 + 0.70 * lum;
+        const rC = Math.min(255, 190 * k + 40 * lum * lum);
+        const gC = Math.min(255, 220 * k + 40 * lum * lum);
+        const bC = Math.min(255, 255 * k + 30 * lum * lum);
+        ctx.fillStyle = `rgb(${rC | 0},${gC | 0},${bC | 0})`;
+        ctx.strokeStyle = `rgba(255,255,255,${0.25 + 0.4 * lum})`;
+        ctx.lineWidth = Math.max(0.5, R * 0.035);
+        ctx.beginPath();
+        ctx.moveTo(p.f[0][0], p.f[0][1]);
+        ctx.lineTo(p.f[1][0], p.f[1][1]);
+        ctx.lineTo(p.f[2][0], p.f[2][1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
       }
-      ctx.closePath();
-      ctx.shadowColor = "rgba(255,255,230,1)";
-      ctx.shadowBlur = 26 * bloom;
-      ctx.fillStyle = "#fff7e6";
-      ctx.fill();
       ctx.shadowBlur = 0;
+
+      // bright core sparkle
+      const core = ctx.createRadialGradient(apexF[0], apexF[1], 0, apexF[0], apexF[1], R * 0.7);
+      core.addColorStop(0, `rgba(255,255,255,${0.85 * Math.min(bloom, 1.2)})`);
+      core.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(apexF[0], apexF[1], R * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.restore();
     }
 
